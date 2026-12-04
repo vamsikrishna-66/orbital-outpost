@@ -1,31 +1,23 @@
 # Orbital Outpost
 
-A top-down defense prototype with five waves, enemy health scaling, directional shooting and a choice of upgrades between waves.
+I built Orbital Outpost as a small isometric tower defense game. The objective is to protect a reactor on a remote landing site from five waves of incoming drones. Rather than controlling a character in combat, you decide where to place turrets and how to spend a limited budget.
 
-## Launch
-
-1. Install Unity 2022.3 LTS using Unity Hub.
-2. In Hub, choose Add > Add project from disk and select this directory.
-3. Open `Assets/Scenes/Game.unity` and click Play. The board, camera, lighting, objects and HUD are created at runtime using built-in primitives, so external art assets are unnecessary.
-4. Use the Game tab, preferably at 16:9. If Unity prompts to regenerate missing project settings, accept its defaults. The scripts use the built-in Input class, so use Input Manager (Old) or Both under Project Settings > Player > Active Input Handling.
+There are seven build pads around a winding enemy route. Turrets automatically aim at drones in range, destroyed enemies earn credits and finishing a wave gives you a bonus for the next wave. Each turret can be upgraded twice, so the player has to balance expanding coverage against improving the towers already built.
 
 ## Controls
 
-WASD or arrow keys: move. Mouse: aim. Left click or Space: shoot. E: activate a defensive pulse. 1–3: choose upgrades. R: restart.
+- Click a build pad or use 1–7 to select one
+- B to build a turret
+- U to upgrade the selected turret
+- Space to start the next wave
+- R to restart
 
-## Objective
+The same actions are available through the on-screen buttons.
 
-Stop incoming drones before they reach the core. Survive five waves. Choose damage, firing speed or repair + movement speed after each completed wave. The defense pulse destroys drones within three units of the ship and recharges in 12 seconds.
+## Development
 
-## Project layout
+I used a waypoint route to move enemies through the map, a distance-based targeting system for the turrets and a wave controller to manage spawning and progression. The resource system rewards good placement, and the larger later waves make upgrades important. I created the terrain, reactor, pads and towers from procedural 3D geometry and used an angled camera so the full route is visible.
 
-- `Assets/Scenes/Game.unity` - entry scene
-- `Assets/Scripts/` - gameplay, controls, rendering and UI
-- `ProjectSettings/` - editor version and build scene
-- `Packages/manifest.json` - built-in dependencies
+## Getting started
 
-The gameplay uses simple procedural geometry and the Built-in Render Pipeline.
-
-## Validation
-
-The project source and structure were checked outside Unity. Editor play-mode and builds require a local Unity installation.
+Open the project in Unity 2022.3 LTS, then open `Assets/Scenes/Game.unity` and press Play. It runs with Unity's built-in render pipeline and input manager.

@@ -1,160 +1,300 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-public class Outpost : GameBase
+public class Outpost : MonoBehaviour
 {
-    private class Drone
+    private class Enemy
     {
-        public GameObject Body;
+        public Transform Body;
+        public int Segment;
         public float Health, Speed;
     }
-    private class Bolt
+    private class Turret
     {
-        public GameObject Body;
-        public Vector3 Direction;
-        public float Life = 1.4f;
+        public Transform Body, Head;
+        public int Level=1;
+        public float Cooldown;
     }
-    private readonly List<Drone> drones = new List<Drone>();
-    private readonly List<Bolt> bolts = new List<Bolt>();
-    private GameObject ship, core;
-    private int wave = 1, kills, health = 100;
-    private float fireTimer, spawnTimer, transition = 1.5f;
-    private int remaining = 5, damage = 1;
-    private float fireDelay = .27f, speed = 5.6f, pulseCooldown;
-    private const float PulseRecharge = 12f;
-    private bool failed, won, chooseUpgrade;
+    private class Pad
+    {
+        public Transform Body;
+        public Turret Tower;
+    }
+    private class Shot
+    {
+        public LineRenderer Line;
+        public float Life;
+    }
+
+    private readonly Vector3[] route = {
+        new Vector3(-9,.35f,5),new Vector3(-4,.35f,5),new Vector3(-4,.35f,-3),
+        new Vector3(2,.35f,-3),new Vector3(2,.35f,3),new Vector3(8,.35f,3)
+    };
+    private readonly Vector3[] locations = {
+        new Vector3(-7,.12f,2),new Vector3(-1,.12f,6),new Vector3(-6,.12f,-2),
+        new Vector3(-1,.12f,-.4f),new Vector3(4,.12f,-5),new Vector3(5,.12f,0),new Vector3(5,.12f,6)
+    };
+    private readonly List<Enemy> enemies = new List<Enemy>();
+    private readonly List<Pad> pads = new List<Pad>();
+    private readonly List<Shot> shots = new List<Shot>();
+    private readonly Dictionary<Color,Material> materials = new Dictionary<Color,Material>();
+    private Camera overhead;
+    private int credits=140, health=100, wave, queued, selected=-1;
+    private float spawnTimer;
+    private bool active, won, lost;
+    private Material beam;
+    private readonly Color sand=new Color(.58f,.47f,.36f);
+    private readonly Color track=new Color(.24f,.24f,.22f);
+    private readonly Color copper=new Color(.9f,.52f,.23f);
+    private readonly Color steel=new Color(.32f,.46f,.49f);
+    private readonly Color signal=new Color(.49f,.86f,.71f);
+    private const int TowerCost=50, LastWave=5;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-    private static void Boot() => new GameObject("Orbital Outpost").AddComponent<Outpost>();
+    private static void Boot()=>new GameObject("Orbital Outpost").AddComponent<Outpost>();
+
+    private Transform Make(PrimitiveType type,string name,Vector3 pos,Vector3 scale,Color color,Transform parent=null)
+    {
+        GameObject body=GameObject.CreatePrimitive(type);
+        body.name=name;
+        body.transform.SetParent(parent==null?transform:parent,false);
+        body.transform.localPosition=pos;body.transform.localScale=scale;
+        Renderer renderer=body.GetComponent<Renderer>();
+        if(!materials.TryGetValue(color,out Material material))
+        {
+            material=new Material(renderer.sharedMaterial);material.color=color;materials.Add(color,material);
+        }
+        renderer.sharedMaterial=material;
+        body.GetComponent<Collider>().enabled=false;
+        return body.transform;
+    }
 
     private void Start()
     {
-        SetupCamera(new Vector3(0, 18, 0), new Vector3(90, 0, 0), 10f);
-        Shape(PrimitiveType.Cube, "Arena", new Vector3(0,-.3f,0), new Vector3(18,.2f,16), Ink * 2);
-        for (int x = -8; x <= 8; x += 2)
-            Shape(PrimitiveType.Cube, "Grid", new Vector3(x,-.17f,0), new Vector3(.025f,.01f,16), Cyan * .23f);
-        for (int z = -8; z <= 8; z += 2)
-            Shape(PrimitiveType.Cube, "Grid", new Vector3(0,-.17f,z), new Vector3(18,.01f,.025f), Cyan * .23f);
-        core = Shape(PrimitiveType.Cylinder, "Outpost core", new Vector3(0,.1f,0), new Vector3(1.6f,.15f,1.6f), Gold * .45f);
-        ship = Shape(PrimitiveType.Capsule, "Defender", new Vector3(0,.5f,-2), new Vector3(.85f,.5f,1.1f), Cyan);
+        overhead=new GameObject("Tactical camera").AddComponent<Camera>();
+        overhead.transform.SetParent(transform);
+        overhead.transform.position=new Vector3(11,17,-16);
+        overhead.transform.LookAt(Vector3.zero);
+        overhead.orthographic=true;overhead.orthographicSize=10.2f;
+        overhead.backgroundColor=new Color(.15f,.19f,.22f);
+        overhead.clearFlags=CameraClearFlags.SolidColor;
+        var light=new GameObject("Solar light").AddComponent<Light>();
+        light.transform.SetParent(transform);light.type=LightType.Directional;
+        light.intensity=1.4f;light.color=new Color(1,.90f,.76f);
+        light.transform.rotation=Quaternion.Euler(40,-35,0);
+        Make(PrimitiveType.Cube,"Landing ground",new Vector3(0,-.34f,0),new Vector3(20,.6f,16),sand);
+        for(int i=0;i<route.Length-1;i++)
+        {
+            Vector3 a=route[i],b=route[i+1],center=(a+b)*.5f;
+            center.y=.015f;
+            Vector3 size=new Vector3(Mathf.Abs(a.x-b.x)+1.15f,.08f,Mathf.Abs(a.z-b.z)+1.15f);
+            Make(PrimitiveType.Cube,"Drone route",center,size,track);
+        }
+        for(int i=0;i<locations.Length;i++)
+        {
+            Transform pad=Make(PrimitiveType.Cylinder,$"Build pad {i+1}",locations[i],new Vector3(.85f,.12f,.85f),steel);
+            Make(PrimitiveType.Cylinder,"Pad marker",locations[i]+Vector3.up*.14f,new Vector3(.33f,.025f,.33f),copper);
+            pads.Add(new Pad{Body=pad});
+        }
+        Make(PrimitiveType.Cube,"Outpost wall",new Vector3(8,.36f,3),new Vector3(2.2f,.7f,2.2f),steel);
+        Make(PrimitiveType.Cylinder,"Reactor",new Vector3(8,1.1f,3),new Vector3(.85f,.7f,.85f),signal);
+        for(int i=0;i<10;i++)
+        {
+            Vector3 pos=new Vector3(-9+i*2f,.15f,-7.2f);
+            Make(PrimitiveType.Sphere,"Moon rock",pos,new Vector3(.7f,.4f,.55f),track);
+        }
+        Shader shader=Shader.Find("Sprites/Default");
+        if(shader!=null) { beam=new Material(shader);beam.color=signal; }
+    }
+
+    private void BeginWave()
+    {
+        if(active||lost||won||wave>=LastWave) return;
+        wave++;queued=5+wave*3;spawnTimer=.3f;active=true;
+    }
+
+    private void Build()
+    {
+        if(selected<0||credits<TowerCost||pads[selected].Tower!=null) return;
+        Pad pad=pads[selected];
+        var root=new GameObject($"Turret {selected+1}").transform;
+        root.SetParent(transform);root.position=locations[selected];
+        Make(PrimitiveType.Cylinder,"Foundation",new Vector3(0,.25f,0),new Vector3(.73f,.25f,.73f),steel,root);
+        Transform head=new GameObject("Rotating head").transform;
+        head.SetParent(root,false);head.localPosition=new Vector3(0,.85f,0);
+        Make(PrimitiveType.Cube,"Gun housing",Vector3.zero,new Vector3(.7f,.55f,.7f),copper,head);
+        Make(PrimitiveType.Cube,"Barrel",new Vector3(0,.06f,.65f),new Vector3(.18f,.18f,1.05f),steel,head);
+        pad.Tower=new Turret{Body=root,Head=head};
+        credits-=TowerCost;
+    }
+
+    private int UpgradePrice(Turret tower)=>40+tower.Level*15;
+    private void Upgrade()
+    {
+        if(selected<0) return;
+        Turret tower=pads[selected].Tower;
+        if(tower==null||tower.Level>=3||credits<UpgradePrice(tower)) return;
+        credits-=UpgradePrice(tower);tower.Level++;
+        tower.Head.localScale=Vector3.one*(1+(tower.Level-1)*.12f);
+    }
+
+    private void SelectFromMouse()
+    {
+        Ray ray=overhead.ScreenPointToRay(Input.mousePosition);
+        if(!new Plane(Vector3.up,Vector3.zero).Raycast(ray,out float distance)) return;
+        Vector3 point=ray.GetPoint(distance);
+        selected=-1;
+        for(int i=0;i<pads.Count;i++)
+            if(Vector3.Distance(point,locations[i])<.85f) { selected=i;break; }
     }
 
     private void Update()
     {
-        if (Input.GetKeyDown(KeyCode.R)) { Restart(); return; }
-        if (failed || won) return;
-        if (chooseUpgrade)
+        if(Input.GetKeyDown(KeyCode.R)) { gameObject.SetActive(false);Destroy(gameObject);Boot();return; }
+        float dt=Time.deltaTime;
+        TickShots(dt);
+        if(won||lost) return;
+        for(int i=0;i<pads.Count;i++)
+            if(Input.GetKeyDown((KeyCode)((int)KeyCode.Alpha1+i))) selected=i;
+        if(Input.GetMouseButtonDown(0)&&Input.mousePosition.y<Screen.height*.78f) SelectFromMouse();
+        if(Input.GetKeyDown(KeyCode.B)) Build();
+        if(Input.GetKeyDown(KeyCode.U)) Upgrade();
+        if(Input.GetKeyDown(KeyCode.Space)) BeginWave();
+        if(!active) return;
+        spawnTimer-=dt;
+        if(queued>0&&spawnTimer<=0)
         {
-            if (Input.GetKeyDown(KeyCode.Alpha1)) Upgrade(1);
-            else if (Input.GetKeyDown(KeyCode.Alpha2)) Upgrade(2);
-            else if (Input.GetKeyDown(KeyCode.Alpha3)) Upgrade(3);
-            return;
+            var body=Make(PrimitiveType.Sphere,"Raider",route[0],new Vector3(.62f,.62f,.62f),new Color(.65f,.17f,.16f));
+            enemies.Add(new Enemy{Body=body,Health=1+wave*.65f,Speed=1.5f+wave*.25f,Segment=0});
+            queued--;spawnTimer=Mathf.Max(.48f,.95f-wave*.06f);
         }
-        float dt = Time.deltaTime;
-        pulseCooldown = Mathf.Max(0, pulseCooldown - dt);
-        if (Input.GetKeyDown(KeyCode.E) && pulseCooldown <= 0)
+        for(int i=enemies.Count-1;i>=0;i--)
         {
-            pulseCooldown = PulseRecharge;
-            for (int i = drones.Count - 1; i >= 0; i--)
+            Enemy enemy=enemies[i];
+            Vector3 target=route[enemy.Segment+1];
+            enemy.Body.position=Vector3.MoveTowards(enemy.Body.position,target,enemy.Speed*dt);
+            if(Vector3.Distance(enemy.Body.position,target)<.01f)
             {
-                Drone drone = drones[i];
-                if (Vector3.Distance(drone.Body.transform.position, ship.transform.position) > 3f) continue;
-                Destroy(drone.Body);
-                drones.RemoveAt(i);
-                kills++;
+                enemy.Segment++;
+                if(enemy.Segment==route.Length-1)
+                {
+                    Destroy(enemy.Body.gameObject);enemies.RemoveAt(i);
+                    health=Mathf.Max(0,health-10);
+                }
             }
         }
-        Vector2 move = Movement();
-        Vector3 position = ship.transform.position + new Vector3(move.x,0,move.y) * speed * dt;
-        ship.transform.position = new Vector3(Mathf.Clamp(position.x,-8.4f,8.4f),.5f,Mathf.Clamp(position.z,-7.4f,7.4f));
-        Ray ray = View.ScreenPointToRay(Input.mousePosition);
-        Plane plane = new Plane(Vector3.up,new Vector3(0,.5f,0));
-        if (plane.Raycast(ray,out float distance))
+        if(health<=0) { lost=true;active=false;return; }
+        foreach(Pad pad in pads)
         {
-            Vector3 aim = ray.GetPoint(distance) - ship.transform.position;
-            if (aim.sqrMagnitude > .001f) ship.transform.rotation = Quaternion.LookRotation(aim);
-        }
-        fireTimer -= dt;
-        if ((Input.GetMouseButton(0) || Input.GetKey(KeyCode.Space)) && fireTimer <= 0)
-        {
-            var obj = Shape(PrimitiveType.Sphere, "Pulse", ship.transform.position + ship.transform.forward * .6f, Vector3.one * .25f, Gold);
-            bolts.Add(new Bolt { Body = obj, Direction = ship.transform.forward });
-            fireTimer = fireDelay;
-        }
-        transition -= dt;
-        spawnTimer -= dt;
-        if (transition <= 0 && remaining > 0 && spawnTimer <= 0)
-        {
-            Spawn(); remaining--; spawnTimer = Mathf.Max(.25f,.7f-wave*.065f);
-        }
-        for (int i = bolts.Count - 1; i >= 0; i--)
-        {
-            Bolt bolt = bolts[i];
-            Vector3 old = bolt.Body.transform.position;
-            Vector3 next = old + bolt.Direction * 16f * dt;
-            bolt.Body.transform.position = next; bolt.Life -= dt;
-            bool hit = false;
-            for (int j = drones.Count - 1; j >= 0; j--)
+            Turret tower=pad.Tower;
+            if(tower==null) continue;
+            tower.Cooldown=Mathf.Max(0,tower.Cooldown-dt);
+            if(tower.Cooldown>0) continue;
+            float range=3.1f+tower.Level*.55f;
+            Enemy target=null;
+            float nearest=range;
+            foreach(Enemy enemy in enemies)
             {
-                Drone drone = drones[j];
-                Vector3 segment = next - old;
-                float t = segment.sqrMagnitude > 0 ? Mathf.Clamp01(Vector3.Dot(drone.Body.transform.position-old,segment)/segment.sqrMagnitude) : 0;
-                if (Vector3.Distance(old+segment*t,drone.Body.transform.position) > .65f) continue;
-                drone.Health -= damage; hit = true;
-                if (drone.Health <= 0) { Destroy(drone.Body); drones.RemoveAt(j); kills++; }
-                break;
+                float distance=Vector3.Distance(tower.Body.position,enemy.Body.position);
+                if(distance<nearest) { nearest=distance;target=enemy; }
             }
-            if (hit || bolt.Life <= 0) { Destroy(bolt.Body); bolts.RemoveAt(i); }
-        }
-        for (int i = drones.Count - 1; i >= 0; i--)
-        {
-            Drone drone = drones[i];
-            drone.Body.transform.position = Vector3.MoveTowards(drone.Body.transform.position, new Vector3(0,.5f,0), drone.Speed*dt);
-            if (drone.Body.transform.position.sqrMagnitude < 1.4f)
+            if(target==null) continue;
+            Vector3 targetPos=target.Body.position;
+            Vector3 heading=targetPos-tower.Head.position;heading.y=0;
+            if(heading.sqrMagnitude>.001f) tower.Head.rotation=Quaternion.LookRotation(heading);
+            Shoot(tower.Head.position,targetPos);
+            tower.Cooldown=.85f/tower.Level;
+            target.Health-=tower.Level;
+            if(target.Health<=0)
             {
-                health = Mathf.Max(0,health-15); Destroy(drone.Body); drones.RemoveAt(i);
+                Destroy(target.Body.gameObject);
+                enemies.Remove(target);credits+=8;
             }
         }
-        core.GetComponent<Renderer>().material.color = Color.Lerp(Coral,Gold,health/100f);
-        if (health == 0) { failed = true; return; }
-        if (remaining == 0 && drones.Count == 0)
+        if(queued==0&&enemies.Count==0)
         {
-            if (wave == 5) won = true;
-            else chooseUpgrade = true;
+            active=false;credits+=35;
+            if(wave==LastWave) won=true;
         }
     }
 
-    private void Spawn()
+    private void Shoot(Vector3 start,Vector3 end)
     {
-        int edge = Random.Range(0,4);
-        Vector3 position = edge < 2 ? new Vector3(edge == 0 ? -8.5f : 8.5f,.5f,Random.Range(-7f,7f))
-            : new Vector3(Random.Range(-8f,8f),.5f,edge == 2 ? -7.5f : 7.5f);
-        var obj = Shape(PrimitiveType.Sphere, "Raid drone",position,Vector3.one*.9f,Coral);
-        drones.Add(new Drone { Body = obj, Health = 1 + (wave-1)/2, Speed = 1.1f + wave*.22f });
+        if(beam==null) return;
+        var obj=new GameObject("Laser trace");obj.transform.SetParent(transform);
+        var line=obj.AddComponent<LineRenderer>();line.sharedMaterial=beam;line.positionCount=2;
+        line.SetPosition(0,start);line.SetPosition(1,end);line.startWidth=.065f;line.endWidth=.02f;
+        shots.Add(new Shot{Line=line,Life=.12f});
     }
 
-    private void Upgrade(int choice)
+    private void TickShots(float dt)
     {
-        if (!chooseUpgrade) return;
-        if (choice == 1) damage++;
-        else if (choice == 2) fireDelay = Mathf.Max(.09f,fireDelay*.7f);
-        else { health = Mathf.Min(100,health+40); speed += .4f; }
-        wave++; remaining = 5 + (wave-1)*3; transition = 1.5f; chooseUpgrade = false;
+        for(int i=shots.Count-1;i>=0;i--)
+        {
+            shots[i].Life-=dt;
+            if(shots[i].Life>0) continue;
+            Destroy(shots[i].Line.gameObject);shots.RemoveAt(i);
+        }
     }
 
     private void OnGUI()
     {
-        BeginHUD("ORBITAL OUTPOST", $"Wave  {wave}/5    Core  {health}%    Kills  {kills}");
-        GUI.Label(new Rect(30,132,440,28),"WASD move • Mouse aim • Click fire • E pulse • R reset",Small);
-        GUI.Label(new Rect(30,160,440,28), pulseCooldown <= 0 ? "Defense pulse ready [E]" : $"Defense pulse: {pulseCooldown:0.0}s",Small);
-        GUI.Label(new Rect(30,188,440,28),$"Damage {damage}   Fire interval {fireDelay:0.00}s",Small);
-        if (failed || won) { EndScreen(won ? "Outpost secured" : "Core destroyed",$"Drones eliminated: {kills}"); return; }
-        if (chooseUpgrade)
+        float scale=Mathf.Min(Screen.width/1100f,Screen.height/700f);
+        GUI.matrix=Matrix4x4.Scale(Vector3.one*scale);
+        float w=Screen.width/scale,h=Screen.height/scale;
+        var title=new GUIStyle(GUI.skin.label){fontSize=26,fontStyle=FontStyle.Bold};
+        title.normal.textColor=new Color(1,.84f,.62f);
+        var info=new GUIStyle(GUI.skin.label){fontSize=17};info.normal.textColor=Color.white;
+        var marker=new GUIStyle(GUI.skin.box){fontSize=15,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter};
+        for(int i=0;i<pads.Count;i++)
         {
-            GUI.Box(new Rect(480, 16, 310, 190), "Choose one upgrade");
-            if (GUI.Button(new Rect(500,52,270,40),"1  •  Stronger pulse")) Upgrade(1);
-            if (GUI.Button(new Rect(500,99,270,40),"2  •  Rapid fire")) Upgrade(2);
-            if (GUI.Button(new Rect(500,146,270,40),"3  •  Repair + speed")) Upgrade(3);
+            Vector3 screen=overhead.WorldToScreenPoint(locations[i]+Vector3.up*.85f);
+            if(screen.z<=0) continue;
+            GUI.backgroundColor=i==selected?copper:steel;
+            GUI.Box(new Rect(screen.x/scale-14,(Screen.height-screen.y)/scale-14,28,28),$"{i+1}",marker);
         }
+        GUI.backgroundColor=Color.white;
+        GUI.Box(new Rect(14,14,w-28,86),"");
+        GUI.Label(new Rect(30,20,400,40),"ORBITAL OUTPOST",title);
+        GUI.Label(new Rect(30,59,560,30),$"Wave {wave}/{LastWave}    Credits {credits}    Reactor {health}%",info);
+        GUI.Label(new Rect(w-300,24,270,28),active?$"Incoming: {queued+enemies.Count}":won?"Mission complete":"Build phase",info);
+        if(!active&&!won&&!lost&&GUI.Button(new Rect(w-270,56,240,32),"Launch next wave [Space]")) BeginWave();
+
+        GUI.Box(new Rect(14,h-104,w-28,90),"");
+        for(int i=0;i<pads.Count;i++)
+        {
+            bool built=pads[i].Tower!=null;
+            if(i==selected) GUI.backgroundColor=copper;
+            if(GUI.Button(new Rect(26+i*64,h-92,60,36),built?$"{i+1}: L{pads[i].Tower.Level}":$"{i+1}: +")) selected=i;
+            GUI.backgroundColor=Color.white;
+        }
+        if(selected>=0)
+        {
+            Turret turret=pads[selected].Tower;
+            if(turret==null)
+            {
+                GUI.enabled=credits>=TowerCost&&!won&&!lost;
+                if(GUI.Button(new Rect(490,h-91,185,36),"Build 50 [B]")) Build();
+            }
+            else
+            {
+                GUI.enabled=turret.Level<3&&credits>=UpgradePrice(turret)&&!won&&!lost;
+                if(GUI.Button(new Rect(490,h-91,185,36),turret.Level==3?"Max level":$"Upgrade {UpgradePrice(turret)} [U]")) Upgrade();
+            }
+            GUI.enabled=true;
+        }
+        GUI.Label(new Rect(26,h-49,1000,27),"Click a build pad or press 1–7   •   B build   •   U upgrade   •   Space launch wave   •   R restart",info);
+        if(won||lost)
+        {
+            GUI.Box(new Rect(w*.5f-180,h*.5f-75,360,150),"");
+            GUI.Label(new Rect(w*.5f-155,h*.5f-55,330,45),won?"Outpost secured":"Reactor destroyed",title);
+            if(GUI.Button(new Rect(w*.5f-135,h*.5f+10,270,38),"Play again [R]")) { gameObject.SetActive(false);Destroy(gameObject);Boot(); }
+        }
+    }
+
+    private void OnDestroy()
+    {
+        foreach(Material material in materials.Values) Destroy(material);
+        if(beam!=null) Destroy(beam);
     }
 }
