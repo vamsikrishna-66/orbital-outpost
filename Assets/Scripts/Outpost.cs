@@ -20,7 +20,8 @@ public class Outpost : GameBase
     private int wave = 1, kills, health = 100;
     private float fireTimer, spawnTimer, transition = 1.5f;
     private int remaining = 5, damage = 1;
-    private float fireDelay = .27f, speed = 5.6f;
+    private float fireDelay = .27f, speed = 5.6f, pulseCooldown;
+    private const float PulseRecharge = 12f;
     private bool failed, won, chooseUpgrade;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -50,6 +51,19 @@ public class Outpost : GameBase
             return;
         }
         float dt = Time.deltaTime;
+        pulseCooldown = Mathf.Max(0, pulseCooldown - dt);
+        if (Input.GetKeyDown(KeyCode.E) && pulseCooldown <= 0)
+        {
+            pulseCooldown = PulseRecharge;
+            for (int i = drones.Count - 1; i >= 0; i--)
+            {
+                Drone drone = drones[i];
+                if (Vector3.Distance(drone.Body.transform.position, ship.transform.position) > 3f) continue;
+                Destroy(drone.Body);
+                drones.RemoveAt(i);
+                kills++;
+            }
+        }
         Vector2 move = Movement();
         Vector3 position = ship.transform.position + new Vector3(move.x,0,move.y) * speed * dt;
         ship.transform.position = new Vector3(Mathf.Clamp(position.x,-8.4f,8.4f),.5f,Mathf.Clamp(position.z,-7.4f,7.4f));
@@ -131,7 +145,9 @@ public class Outpost : GameBase
     private void OnGUI()
     {
         BeginHUD("ORBITAL OUTPOST", $"Wave  {wave}/5    Core  {health}%    Kills  {kills}");
-        GUI.Label(new Rect(30,132,440,28),"WASD move • Mouse aim • Click / Space fire • R reset",Small);
+        GUI.Label(new Rect(30,132,440,28),"WASD move • Mouse aim • Click fire • E pulse • R reset",Small);
+        GUI.Label(new Rect(30,160,440,28), pulseCooldown <= 0 ? "Defense pulse ready [E]" : $"Defense pulse: {pulseCooldown:0.0}s",Small);
+        GUI.Label(new Rect(30,188,440,28),$"Damage {damage}   Fire interval {fireDelay:0.00}s",Small);
         if (failed || won) { EndScreen(won ? "Outpost secured" : "Core destroyed",$"Drones eliminated: {kills}"); return; }
         if (chooseUpgrade)
         {
